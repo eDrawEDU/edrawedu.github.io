@@ -29,6 +29,7 @@ jobs:
           repository: eDrawEDU/source
           ref: main
           path: source
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
 
       - name: Prepare website files
         run: |
