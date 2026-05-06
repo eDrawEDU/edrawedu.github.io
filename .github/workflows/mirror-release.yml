@@ -1,0 +1,65 @@
+name: Mirror source release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to mirror. Leave empty to use latest release."
+        required: false
+        type: string
+  schedule:
+    - cron: "*/30 * * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download release assets from private source repo
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -e
+
+          mkdir -p release-assets
+
+          if [ -z "$INPUT_TAG" ]; then
+            TAG=$(gh release view \
+              --repo eDrawEDU/source \
+              --json tagName \
+              --jq .tagName)
+          else
+            TAG="$INPUT_TAG"
+          fi
+
+          echo "SOURCE_TAG=$TAG" >> "$GITHUB_ENV"
+
+          gh release download "$TAG" \
+            --repo eDrawEDU/source \
+            --dir release-assets \
+            --clobber
+
+          ls -la release-assets
+
+      - name: Create or update public release
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
+        run: |
+          set -e
+
+          if gh release view "$SOURCE_TAG" --repo eDrawEDU/edrawedu.github.io >/dev/null 2>&1; then
+            echo "Release $SOURCE_TAG already exists. Uploading assets..."
+            gh release upload "$SOURCE_TAG" release-assets/* \
+              --repo eDrawEDU/edrawedu.github.io \
+              --clobber
+          else
+            echo "Creating release $SOURCE_TAG..."
+            gh release create "$SOURCE_TAG" release-assets/* \
+              --repo eDrawEDU/edrawedu.github.io \
+              --title "$SOURCE_TAG" \
+              --notes "Public download release mirrored from private source repository."
+          fi
