@@ -2,6 +2,8 @@ name: Deploy eDrawEDU website
 
 on:
   workflow_dispatch:
+  repository_dispatch:
+    types: [deploy-website]
   schedule:
     - cron: "*/30 * * * *"
 

@@ -7,6 +7,8 @@ on:
         description: "Release tag to mirror. Leave empty to use latest release."
         required: false
         type: string
+  repository_dispatch:
+    types: [mirror-release]
   schedule:
     - cron: "*/30 * * * *"
 
@@ -18,27 +20,38 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download release assets from private source repo
+      - name: Resolve release tag
         env:
           GH_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
           INPUT_TAG: ${{ inputs.tag }}
+          DISPATCH_TAG: ${{ github.event.client_payload.tag }}
         run: |
           set -e
 
-          mkdir -p release-assets
-
-          if [ -z "$INPUT_TAG" ]; then
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ -n "$DISPATCH_TAG" ]; then
+            TAG="$DISPATCH_TAG"
+          else
             TAG=$(gh release view \
               --repo eDrawEDU/source \
               --json tagName \
               --jq .tagName)
-          else
-            TAG="$INPUT_TAG"
           fi
 
           echo "SOURCE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Mirroring release tag: $TAG"
 
-          gh release download "$TAG" \
+      - name: Download release assets from private source repo
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
+        run: |
+          set -e
+
+          rm -rf release-assets
+          mkdir -p release-assets
+
+          gh release download "$SOURCE_TAG" \
             --repo eDrawEDU/source \
             --dir release-assets \
             --clobber
