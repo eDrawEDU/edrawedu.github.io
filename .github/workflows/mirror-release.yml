@@ -1,10 +1,11 @@
 name: Mirror source release
+run-name: Mirror ${{ inputs.tag || github.event.client_payload.tag || 'latest' }} / ${{ github.event.client_payload.request_id || github.run_id }}
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to mirror. Leave empty to use latest release."
+        description: Release tag to mirror; leave empty for latest
         required: false
         type: string
   repository_dispatch:
@@ -14,65 +15,49 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: edrawedu-release-mirror
+  cancel-in-progress: false
 
 jobs:
   mirror:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      source_ref: ${{ steps.mirror.outputs.source_ref }}
+      should_deploy: ${{ steps.mirror.outputs.should_deploy }}
     steps:
-      - name: Resolve release tag
+      - name: Checkout maintained release tooling
+        uses: actions/checkout@v4
+        with:
+          repository: eDrawEDU/source
+          ref: main
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify and mirror packages and release notes
+        id: mirror
         env:
-          GH_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
-          INPUT_TAG: ${{ inputs.tag }}
-          DISPATCH_TAG: ${{ github.event.client_payload.tag }}
-        run: |
-          set -e
+          RELEASE_TAG: ${{ inputs.tag || github.event.client_payload.tag }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.mirror_release
 
-          if [ -n "$INPUT_TAG" ]; then
-            TAG="$INPUT_TAG"
-          elif [ -n "$DISPATCH_TAG" ]; then
-            TAG="$DISPATCH_TAG"
-          else
-            TAG=$(gh release view \
-              --repo eDrawEDU/source \
-              --json tagName \
-              --jq .tagName)
-          fi
-
-          echo "SOURCE_TAG=$TAG" >> "$GITHUB_ENV"
-          echo "Mirroring release tag: $TAG"
-
-      - name: Download release assets from private source repo
-        env:
-          GH_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
-        run: |
-          set -e
-
-          rm -rf release-assets
-          mkdir -p release-assets
-
-          gh release download "$SOURCE_TAG" \
-            --repo eDrawEDU/source \
-            --dir release-assets \
-            --clobber
-
-          ls -la release-assets
-
-      - name: Create or update public release
-        env:
-          GH_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
-        run: |
-          set -e
-
-          if gh release view "$SOURCE_TAG" --repo eDrawEDU/edrawedu.github.io >/dev/null 2>&1; then
-            echo "Release $SOURCE_TAG already exists. Uploading assets..."
-            gh release upload "$SOURCE_TAG" release-assets/* \
-              --repo eDrawEDU/edrawedu.github.io \
-              --clobber
-          else
-            echo "Creating release $SOURCE_TAG..."
-            gh release create "$SOURCE_TAG" release-assets/* \
-              --repo eDrawEDU/edrawedu.github.io \
-              --title "$SOURCE_TAG" \
-              --notes "Public download release mirrored from private source repository."
-          fi
+  deploy:
+    name: Deploy matching release documentation
+    needs: mirror
+    if: needs.mirror.outputs.should_deploy == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      source_ref: ${{ needs.mirror.outputs.source_ref }}
+    secrets:
+      SOURCE_REPO_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
