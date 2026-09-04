@@ -1,7 +1,20 @@
 name: Deploy eDrawEDU website
 
 on:
+  workflow_call:
+    inputs:
+      source_ref:
+        required: true
+        type: string
+    secrets:
+      SOURCE_REPO_TOKEN:
+        required: true
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Source branch main or release tag
+        default: main
+        type: string
   repository_dispatch:
     types: [deploy-website]
   schedule:
@@ -14,29 +27,46 @@ permissions:
 
 concurrency:
   group: edrawedu-pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-
+    env:
+      SOURCE_REF: ${{ inputs.source_ref || github.event.client_payload.source_ref || 'main' }}
     steps:
-      - name: Checkout source repository
+      - name: Validate source ref
+        shell: bash
+        run: |
+          if [[ "$SOURCE_REF" != main && ! "$SOURCE_REF" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}$ ]]; then
+            echo '::error::Source ref must be main or vYYYY.MM.DD.NN'
+            exit 1
+          fi
+
+      - name: Checkout source documentation
         uses: actions/checkout@v4
         with:
           repository: eDrawEDU/source
-          ref: main
+          ref: ${{ env.SOURCE_REF }}
           path: source
           token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          persist-credentials: false
+
+      - name: Verify release documentation
+        if: env.SOURCE_REF != 'main'
+        shell: bash
+        run: |
+          test "$(tr -d '\r\n' < source/config/version.txt)" = "${SOURCE_REF#v}"
+          grep -F "id=\"$SOURCE_REF\"" source/docs/versions/index.html
+          grep -F "id=\"$SOURCE_REF\"" source/docs/vi/versions/index.html
 
       - name: Prepare website files
         run: |
           mkdir -p public
-          cp -r source/docs/* public/
+          cp -r source/docs/. public/
           touch public/.nojekyll
 
       - name: Upload GitHub Pages artifact
